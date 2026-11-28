@@ -11,6 +11,14 @@ package devices
 
 // Device is one supported HID device, decoded by its
 // own implementation.
+//
+// Hot-plug contract: while the hardware is
+// disconnected, Axes, Buttons and ButtonValues report
+// zero values (never the last live reading), and
+// output methods return an error. A device that comes
+// back is a new implementation instance built on the
+// fresh transport device; the engine's DetachDevice /
+// AttachDevice pair swaps it in under the same name.
 type Device interface {
 	// Reset returns the device to its initial state.
 	// What "initial" means — re-initialization,

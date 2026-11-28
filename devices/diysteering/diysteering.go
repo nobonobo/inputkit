@@ -92,6 +92,12 @@ func New(device *hid.Device) *DIYControllerDevice {
 	device.OnInputReport(func(reportID uint8, data []byte) {
 		d.dec.Decode(reportID, data)
 	})
+	// Hot-plug policy (see the devices package): an
+	// unplugged wheel reads as zero, not as its last
+	// position.
+	device.OnDisconnect(func() {
+		d.dec.Reset()
+	})
 	if !device.Opened() {
 		_ = device.Open()
 	}
@@ -100,11 +106,14 @@ func New(device *hid.Device) *DIYControllerDevice {
 
 // Axes returns the six decoded axes (see the Axis
 // constants for the order). The steering position is
-// at AxisY, mirrored at AxisSteering.
+// at AxisY, mirrored at AxisSteering. While the device
+// is disconnected the axes read as zero.
 func (d *DIYControllerDevice) Axes() []float32 {
 	st := d.dec.State()
 	out := make([]float32, len(st.Axis))
-	copy(out, st.Axis)
+	if d.dev.Connected() {
+		copy(out, st.Axis)
+	}
 	return out
 }
 

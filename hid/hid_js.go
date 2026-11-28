@@ -150,6 +150,7 @@ func wrapDevices(list js.Value) []*Device {
 	for i := 0; i < list.Length(); i++ {
 		out = append(out, makeDevice(list.Index(i)))
 	}
+	assignIdentities(out)
 	return out
 }
 
@@ -173,8 +174,9 @@ func makeDevice(dev js.Value) *Device {
 		device.usagePage = os.layout[0].UsagePage
 		device.usage = os.layout[0].Usage
 	}
-	device.identity = identityFor(device.vendorID, device.productID, device.serial, "")
+	device.connected = true
 	os.owner = device
+	os.watchPresence()
 	return device
 }
 
@@ -266,6 +268,44 @@ type deviceOS struct {
 	layout []Collection
 
 	onInput js.Func
+
+	// Presence listeners on navigator.hid, kept for the
+	// wrapper's lifetime (never released; wrappers are
+	// few and page-scoped).
+	onConnect    js.Func
+	onDisconnect js.Func
+}
+
+// watchPresence keeps Connected in step with the
+// browser's connect / disconnect events for this
+// device. WebHID revives the same HIDDevice object when
+// a granted device comes back, so both transitions land
+// on this wrapper.
+func (d *deviceOS) watchPresence() {
+	hidObj, err := hidObject()
+	if err != nil {
+		return
+	}
+	mine := func(args []js.Value) bool {
+		if len(args) == 0 {
+			return false
+		}
+		return args[0].Get("device").Equal(d.dev)
+	}
+	d.onDisconnect = js.FuncOf(func(this js.Value, args []js.Value) any {
+		if mine(args) {
+			d.owner.setConnected(false)
+		}
+		return nil
+	})
+	d.onConnect = js.FuncOf(func(this js.Value, args []js.Value) any {
+		if mine(args) {
+			d.owner.setConnected(true)
+		}
+		return nil
+	})
+	hidObj.Call("addEventListener", "disconnect", d.onDisconnect)
+	hidObj.Call("addEventListener", "connect", d.onConnect)
 }
 
 func (d *deviceOS) open() error {

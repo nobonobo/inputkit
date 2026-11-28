@@ -257,6 +257,27 @@ func (e *Engine) Device(name string) devices.Device {
 	return nil
 }
 
+// DetachDevice removes the named device and reports
+// whether it was attached. From the next Update on,
+// bindings that name it read as zero, and the name is
+// free again: re-attaching the same device type (a
+// wheel that came back, rebuilt on its fresh transport
+// device) takes the bare name, so saved mappings keep
+// working across unplug / replug cycles. The device's
+// lifecycle stays with the app: detaching does not
+// close it.
+func (e *Engine) DetachDevice(name string) bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	for i, s := range e.devs {
+		if s.name == name {
+			e.devs = append(e.devs[:i], e.devs[i+1:]...)
+			return true
+		}
+	}
+	return false
+}
+
 // deviceBaseName names a device after its concrete
 // type: "package.Type".
 func deviceBaseName(dev devices.Device) string {

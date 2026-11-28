@@ -245,6 +245,7 @@ func enumeratePresent() ([]*Device, error) {
 			devices = append(devices, device)
 		}
 	}
+	assignIdentities(devices)
 	return devices, nil
 }
 
@@ -305,21 +306,24 @@ func queryDevice(path string) (*Device, bool) {
 		os.outputLen = int(summary.OutputReportByteLength)
 		os.featureLen = int(summary.FeatureReportByteLength)
 	}
-	device.identity = identityFor(
-		device.vendorID, device.productID, device.serial,
-		pathInstance(path))
+	device.connected = true
+	device.disc = interfaceSegment(path)
 	os.owner = device
 	return device, true
 }
 
-// pathInstance extracts the instance segment of a device
-// interface path (\\?\hid#vid_…&pid_…#<instance>#{guid}),
-// used as the identity discriminator for serial-less
-// devices.
-func pathInstance(path string) string {
+// interfaceSegment extracts the interface segment of a
+// device interface path (\\?\hid#<interface>#<instance>#{guid},
+// where the interface segment looks like
+// "vid_2e8a&pid_000a&mi_02"). Unlike the instance
+// segment, it names the model and the interface, not
+// the port the device is plugged into, so it serves as
+// the identity discriminator for serial-less devices:
+// replugging into a different port keeps the identity.
+func interfaceSegment(path string) string {
 	parts := strings.Split(path, "#")
-	if len(parts) >= 3 {
-		return parts[2]
+	if len(parts) >= 2 {
+		return parts[1]
 	}
 	return ""
 }
@@ -540,6 +544,11 @@ func (d *deviceOS) readLoop() {
 		d.readMu.Unlock()
 
 		if err != nil || stopping {
+			if err != nil && !stopping {
+				// The read stream failed without Close:
+				// the device went away.
+				d.owner.setConnected(false)
+			}
 			return
 		}
 		if read > 0 {

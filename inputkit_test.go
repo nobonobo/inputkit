@@ -299,6 +299,53 @@ func TestDeviceResolution(t *testing.T) {
 	}
 }
 
+func TestDetachDevice(t *testing.T) {
+	e := testEngine()
+	d := &fakeDevice{axes: []float32{0.5}}
+	name, err := e.AttachDevice(d)
+	if err != nil {
+		t.Fatalf("AttachDevice: %v", err)
+	}
+	if err := e.SetMapping(Mapping{Bindings: []Binding{
+		{Value: "steer", Source: name + ":axis/0"},
+	}}); err != nil {
+		t.Fatalf("SetMapping: %v", err)
+	}
+	e.Update()
+	if got := e.Values().Float("steer"); got != 0.5 {
+		t.Fatalf("steer before detach: got %v, want 0.5", got)
+	}
+
+	if !e.DetachDevice(name) {
+		t.Fatalf("DetachDevice(%q): got false, want true", name)
+	}
+	if got := e.Device(name); got != nil {
+		t.Errorf("Device after detach: got %v, want nil", got)
+	}
+	e.Update()
+	if got := e.Values().Float("steer"); got != 0 {
+		t.Errorf("steer after detach: got %v, want 0 (detached reads as zero)", got)
+	}
+	if e.DetachDevice(name) {
+		t.Error("second DetachDevice: got true, want false")
+	}
+
+	// The freed name is reused bare, so the mapping
+	// resolves against the re-attached device.
+	d2 := &fakeDevice{axes: []float32{-0.25}}
+	name2, err := e.AttachDevice(d2)
+	if err != nil {
+		t.Fatalf("re-attach: %v", err)
+	}
+	if name2 != name {
+		t.Errorf("re-attach name: got %q, want %q", name2, name)
+	}
+	e.Update()
+	if got := e.Values().Float("steer"); got != -0.25 {
+		t.Errorf("steer after re-attach: got %v, want -0.25", got)
+	}
+}
+
 func approx(got, want float32) bool {
 	d := got - want
 	return d < 1e-5 && d > -1e-5

@@ -16,6 +16,10 @@ transport and decode layers.
   bindings carry per-source shaping: deadzone and
   saturation for analog sources, gamma plus attack /
   release ramps for bool sources feeding floats.
+  Devices can be detached again (`DetachDevice`): a
+  detached name reads as zero and can be re-attached
+  under the same name, which is how hot-plugged
+  devices come and go without breaking mappings.
 - `hid` — transport layer with a WebHID-shaped API:
   live `Device` objects from `Devices()` (granted and
   connected) and `RequestDevice()` (the grant flow), or
@@ -23,7 +27,11 @@ transport and decode layers.
   `Device.Register()`, 
   event-driven input reports with report IDs split out
   of the data, output / feature reports, and
-  `Collections()` as the single layout story. Backends
+  `Collections()` as the single layout story. Hot-plug
+  is tracked: `Device.Connected` / `OnDisconnect`, and
+  `Watch` polls the granted set for appearances and
+  disappearances; a disconnected device reads as zero,
+  never as its last report. Backends
   for Windows (hid.dll) and WASM (WebHID), pure Go
   (no cgo).
 - `keyboard` — event-route keyboard aggregation: keys are

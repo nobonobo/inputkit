@@ -237,6 +237,25 @@ func (d *Decoder) Decode(reportID uint8, data []byte) State {
 	return d.snapshotLocked()
 }
 
+// Reset drops the decoded state back to zero: axes at
+// 0, buttons released, hats neutral. The hot-plug
+// policy is that a disconnected device reads as zero
+// rather than freezing at its last report; owners wire
+// this to Device.OnDisconnect.
+func (d *Decoder) Reset() {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	for i := range d.state.Axis {
+		d.state.Axis[i] = 0
+	}
+	for i := range d.state.Buttons {
+		d.state.Buttons[i] = false
+	}
+	for i := range d.state.Hats {
+		d.state.Hats[i] = HatNeutral
+	}
+}
+
 // State returns a snapshot of the current decoded state.
 func (d *Decoder) State() State {
 	d.mu.Lock()

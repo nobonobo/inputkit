@@ -16,6 +16,14 @@
 //     Device.Register grants the chosen one.
 //   - Input is event-driven: set a handler with
 //     Device.OnInputReport. There is no blocking read.
+//   - Hot-plug is tracked, not hidden: a Device knows
+//     whether it is currently connected (Device.Connected,
+//     Device.OnDisconnect), and Watch polls the granted
+//     set and reports appearances and disappearances.
+//     When a device goes away, consumers drop its state
+//     to zero (the Decoder is reset by its owner; see
+//     Decoder.Reset) rather than freezing the last
+//     report.
 //   - Report IDs travel separately from report data, as in
 //     WebHID: SendReport(reportID, data) takes data without
 //     the ID byte, and input handlers receive it split out.
@@ -39,6 +47,7 @@ import (
 	"fmt"
 	"sort"
 	"sync"
+	"time"
 )
 
 var (
@@ -182,10 +191,10 @@ func (c *Collection) ByteLength(kind ReportKind) int {
 
 // identityFor builds a device's identity string from its
 // IDs and a discriminator: the serial number when the
-// device offers one, otherwise a platform instance token
-// (on Windows, the instance segment of the device path;
-// on the web, empty, where same-model devices without
-// serials share an identity, as they do in WebHID itself).
+// device offers one, otherwise a platform discriminator
+// (on Windows, the interface segment of the device path,
+// which names the model and interface but not the port
+// the device is plugged into; on the web, empty).
 func identityFor(vendorID, productID uint16, serial, discriminator string) string {
 	base := fmt.Sprintf("%04x:%04x", vendorID, productID)
 	switch {
@@ -195,6 +204,27 @@ func identityFor(vendorID, productID uint16, serial, discriminator string) strin
 		return base + "/" + discriminator
 	default:
 		return base
+	}
+}
+
+// assignIdentities computes the identity of every device
+// in a freshly enumerated set. Devices whose identity
+// would collide (same model, no serial, same
+// discriminator — identical twin units) gain an ordinal
+// suffix in enumeration order: the first keeps the bare
+// identity, later ones get "#2", "#3", and so on. The
+// suffix follows enumeration order, so unplugging one of
+// several identical units can renumber the rest; serial
+// numbers are the only fully stable discriminator.
+func assignIdentities(devs []*Device) {
+	seen := map[string]int{}
+	for _, d := range devs {
+		id := identityFor(d.vendorID, d.productID, d.serial, d.disc)
+		seen[id]++
+		if n := seen[id]; n > 1 {
+			id = fmt.Sprintf("%s#%d", id, n)
+		}
+		d.identity = id
 	}
 }
 
@@ -267,9 +297,16 @@ type Device struct {
 	usage        uint16
 	identity     string
 
-	mu      sync.Mutex
-	handler InputReportHandler
-	open    bool
+	// disc is the backend's identity discriminator for
+	// serial-less devices (see identityFor). Backends
+	// set it before assignIdentities runs.
+	disc string
+
+	mu           sync.Mutex
+	handler      InputReportHandler
+	open         bool
+	connected    bool
+	discHandlers []func()
 }
 
 // VendorID returns the device's USB vendor ID.
@@ -365,6 +402,127 @@ func (d *Device) OnInputReport(handler InputReportHandler) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.handler = handler
+}
+
+// Connected reports whether the device is currently
+// plugged in, as far as the backend knows. A device
+// starts connected (it was enumerated while present);
+// the backend clears the flag when it detects the
+// device going away — on Windows, when an open device's
+// read stream fails; on the web, on the browser's
+// disconnect event. A device that was never opened is
+// not monitored: use Watch to track the granted set as
+// a whole.
+func (d *Device) Connected() bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.connected
+}
+
+// OnDisconnect registers a handler that runs when the
+// device transitions from connected to disconnected.
+// Handlers run on a backend goroutine and should be
+// quick; the typical use is dropping decoded state to
+// zero (Decoder.Reset). A device that comes back is a
+// fresh Device from Devices or Watch, not this one
+// (except on the web, where the browser may revive the
+// same object; handlers are not re-armed there — check
+// Connected instead).
+func (d *Device) OnDisconnect(handler func()) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.discHandlers = append(d.discHandlers, handler)
+}
+
+// setConnected updates the connection state; on a
+// connected-to-disconnected transition it runs the
+// disconnect handlers after releasing the lock.
+func (d *Device) setConnected(connected bool) {
+	d.mu.Lock()
+	was := d.connected
+	d.connected = connected
+	var handlers []func()
+	if was && !connected {
+		handlers = append(handlers, d.discHandlers...)
+	}
+	d.mu.Unlock()
+	for _, h := range handlers {
+		h()
+	}
+}
+
+// Watch polls the granted device set (Devices) every
+// interval and calls handler with the devices that
+// appeared and disappeared since the previous poll,
+// matched by identity. The appeared devices are the
+// fresh objects from the latest enumeration; the
+// disappeared ones are the objects from the poll that
+// last saw them. The first poll only establishes the
+// baseline: devices already present are not reported.
+// The handler runs on the watch goroutine. The returned
+// stop function ends the watch and waits for the
+// goroutine to exit.
+func Watch(interval time.Duration, handler func(connected, disconnected []*Device)) (stop func(), err error) {
+	if interval <= 0 {
+		interval = time.Second
+	}
+	prev, err := Devices()
+	if err != nil {
+		return nil, err
+	}
+	done := make(chan struct{})
+	finished := make(chan struct{})
+	go func() {
+		defer close(finished)
+		ticker := time.NewTicker(interval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-done:
+				return
+			case <-ticker.C:
+				curr, err := Devices()
+				if err != nil {
+					continue
+				}
+				appeared, gone := diffDevices(prev, curr)
+				prev = curr
+				if len(appeared) > 0 || len(gone) > 0 {
+					handler(appeared, gone)
+				}
+			}
+		}
+	}()
+	return func() {
+		close(done)
+		<-finished
+	}, nil
+}
+
+// diffDevices compares two enumerated sets by identity:
+// appeared holds the curr devices whose identity prev
+// lacks, gone the prev devices whose identity curr
+// lacks.
+func diffDevices(prev, curr []*Device) (appeared, gone []*Device) {
+	prevIDs := make(map[string]bool, len(prev))
+	for _, d := range prev {
+		prevIDs[d.identity] = true
+	}
+	currIDs := make(map[string]bool, len(curr))
+	for _, d := range curr {
+		currIDs[d.identity] = true
+	}
+	for _, d := range curr {
+		if !prevIDs[d.identity] {
+			appeared = append(appeared, d)
+		}
+	}
+	for _, d := range prev {
+		if !currIDs[d.identity] {
+			gone = append(gone, d)
+		}
+	}
+	return appeared, gone
 }
 
 // deliverInput is called by backends for each input
