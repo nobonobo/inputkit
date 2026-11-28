@@ -2,20 +2,12 @@
 
 package mouse
 
-import (
-	"testing"
-	"time"
-)
+import "testing"
 
-func TestAttachSmoke(t *testing.T) {
-	tracker := NewTracker()
-	detach, err := Attach(tracker)
-	if err != nil {
-		t.Fatalf("Attach: %v", err)
-	}
-	time.Sleep(30 * time.Millisecond)
-	detach()
-	if tracker.Down(Left) {
-		t.Fatal("Left down after detach (tracker should be cleared)")
+func TestAttachFailsOnWindows(t *testing.T) {
+	// Windows has no self-contained source anymore; the
+	// tracker is fed by the rawinput port.
+	if _, err := Attach(NewTracker()); err == nil {
+		t.Fatal("Attach succeeded on Windows; want an error pointing at rawinput")
 	}
 }

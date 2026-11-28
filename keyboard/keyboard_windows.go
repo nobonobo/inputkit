@@ -2,22 +2,23 @@
 
 package keyboard
 
-import (
-	"time"
+import "errors"
 
-	"golang.org/x/sys/windows"
-)
+// Windows has no self-contained keyboard source: the
+// well-behaved route is Raw Input, where the host's window
+// receives the key events and forwards the messages to the
+// rawinput package's port, which feeds the tracker. (The
+// previous implementation sampled the global key state with
+// GetAsyncKeyState; that also picked up keys typed into
+// other applications, so it was removed.) The virtual-key
+// table below is kept for the rawinput decoder.
 
-// Windows source: a sampler goroutine polls GetAsyncKeyState
-// for every mapped virtual key. Polling needs no window or
-// message loop, which keeps the package usable from any
-// host; the state is global (not per-window), like the raw
-// HID route.
-
-var (
-	user32               = windows.NewLazySystemDLL("user32.dll")
-	procGetAsyncKeyState = user32.NewProc("GetAsyncKeyState")
-)
+// Attach on Windows always fails: feed the tracker through
+// the rawinput package instead (Register a port on the
+// host window, or RunMessageWindow for a windowless host).
+func Attach(t *Tracker) (detach func(), err error) {
+	return nil, errors.New("keyboard: on Windows, feed the tracker via the rawinput package")
+}
 
 // vkBinding maps a Windows virtual-key code to a Key.
 type vkBinding struct {
@@ -90,40 +91,21 @@ func buildVKBindings() []vkBinding {
 	return out
 }
 
-func keyDownVK(vk int32) bool {
-	ret, _, _ := procGetAsyncKeyState.Call(uintptr(vk))
-	return ret&0x8000 != 0
-}
-
-func sampleKeyboard(t *Tracker) {
+var keyByVK = func() map[int32]Key {
+	m := make(map[int32]Key, len(vkBindings))
 	for _, b := range vkBindings {
-		t.Set(b.key, keyDownVK(b.vk))
+		m[b.vk] = b.key
 	}
-}
+	return m
+}()
 
-// Attach starts a goroutine sampling the keyboard state at
-// roughly 120 Hz and feeding the tracker. The returned
-// detach function stops the sampler and clears the tracker.
-func Attach(t *Tracker) (detach func(), err error) {
-	sampleKeyboard(t)
-	stop := make(chan struct{})
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		ticker := time.NewTicker(8 * time.Millisecond)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-stop:
-				return
-			case <-ticker.C:
-				sampleKeyboard(t)
-			}
-		}
-	}()
-	return func() {
-		close(stop)
-		<-done
-		t.Reset()
-	}, nil
+// KeyForVirtualKey translates a Windows virtual-key code
+// (as carried by a raw-input keyboard report) to a Key.
+// Generic modifier codes fold onto the left-hand keys;
+// callers that can distinguish hands (raw input carries
+// the make code and the E0 flag) refine those cases
+// themselves.
+func KeyForVirtualKey(vk uint16) (Key, bool) {
+	key, ok := keyByVK[int32(vk)]
+	return key, ok
 }

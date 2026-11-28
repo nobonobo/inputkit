@@ -512,3 +512,36 @@ func TestShapingValidation(t *testing.T) {
 		t.Error("bare axis name accepted as a binding target")
 	}
 }
+
+func TestBindingScale(t *testing.T) {
+	e := testEngine()
+	d1 := &fakeDevice{axes: []float32{0.25}, buttons: []bool{true}}
+	n1, err := e.AttachDevice(d1)
+	if err != nil {
+		t.Fatalf("AttachDevice: %v", err)
+	}
+	d2 := &fakeDevice{axes: []float32{0.4}}
+	n2, err := e.AttachDevice(d2)
+	if err != nil {
+		t.Fatalf("AttachDevice: %v", err)
+	}
+	if err := e.SetMapping(Mapping{Bindings: []Binding{
+		{Value: "steer", Source: n1 + ":axis/0", Scale: 2},
+		{Value: "steer", Source: n2 + ":axis/0"},
+		{Value: "throttle", Source: n1 + ":button/0", Scale: -1},
+	}}); err != nil {
+		t.Fatalf("SetMapping: %v", err)
+	}
+	e.Update()
+	// The scaled contribution (0.25 * 2 = 0.5) beats the
+	// larger raw one (0.4): aggregation compares the
+	// scaled magnitudes.
+	if got := e.Values().Float("steer"); got != 0.5 {
+		t.Errorf("steer: got %v, want 0.5", got)
+	}
+	// A bool source scaled by -1 feeds the negative side
+	// of a float value (its ramp swings 0..-1).
+	if got := e.Values().Float("throttle"); got != -1 {
+		t.Errorf("throttle: got %v, want -1", got)
+	}
+}

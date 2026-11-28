@@ -36,12 +36,21 @@ transport and decode layers.
   (no cgo).
 - `keyboard` — event-route keyboard aggregation: keys are
   HID usage IDs; a Tracker is fed by a platform source
-  (Windows: GetAsyncKeyState sampler; WASM: DOM key
+  (Windows: the `rawinput` port below; WASM: DOM key
   listeners) or by an engine event adapter.
 - `mouse` — event-route mouse aggregation: absolute
   position, consume-on-read relative deltas and wheel,
-  button states (Windows: cursor sampler; there the
-  host forwards its wheel events to the tracker).
+  button states (Windows: the `rawinput` port, wheel
+  included; WASM: DOM listeners).
+- `rawinput` — the Windows Raw Input port: the host
+  forwards its window's messages to a Port, which
+  decodes them into the keyboard and mouse trackers and
+  reports HID device arrivals and removals.
+  `RunMessageWindow` serves windowless hosts with a
+  message-only window on its own thread. Registration
+  omits RIDEV_INPUTSINK, so input arrives only while
+  the host's window is in the foreground — no global
+  sampling anywhere.
 - `gamepad` — game controllers via XInput (Windows)
   and the Gamepad API (web): standard-mapping state
   plus two-motor rumble.

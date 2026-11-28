@@ -6,11 +6,18 @@
 // until Ctrl+C.
 //
 // The gamepad and the wheel are hot-plugged: a
-// once-a-second reconcile pass attaches whatever has
-// appeared and detaches whatever has gone away, so
-// devices plugged in after startup come live, and
-// unplugged ones drop their values to zero. Try it:
-// start the sample first, plug the gamepad in second.
+// reconcile pass attaches whatever has appeared and
+// detaches whatever has gone away, so devices plugged
+// in after startup come live, and unplugged ones drop
+// their values to zero. On Windows the pass is nudged
+// by the raw-input device-change event (and backed by
+// a once-a-second timer); the gamepad has no event
+// mechanism and stays on the timer. Try it: start the
+// sample first, plug the gamepad in second.
+//
+// Keyboard and mouse arrive through the rawinput port:
+// on Windows a message-only window feeds the trackers
+// (see the rawinput package); on the web, DOM events do.
 package main
 
 import (
@@ -27,6 +34,8 @@ import (
 	"github.com/nobonobo/inputkit/devices/diysteering"
 	"github.com/nobonobo/inputkit/gamepad"
 	"github.com/nobonobo/inputkit/hid"
+	"github.com/nobonobo/inputkit/keyboard"
+	"github.com/nobonobo/inputkit/mouse"
 )
 
 // Attach names the bindings use. Both are the
@@ -75,12 +84,24 @@ func run() error {
 		{Name: "wheel", Type: inputkit.Float},
 	}})
 	defer engine.Close()
-	if _, err := engine.AttachKeyboard(); err != nil {
+	keys := keyboard.NewTracker()
+	engine.AttachKeyboardTracker(keys)
+	mse := mouse.NewTracker()
+	engine.AttachMouseTracker(mse)
+	// HID arrivals and removals nudge the wheel pass
+	// through this channel; the handler only records
+	// that something changed.
+	deviceChanged := make(chan struct{}, 1)
+	stopSource, err := attachSources(keys, mse, func(bool, string) {
+		select {
+		case deviceChanged <- struct{}{}:
+		default:
+		}
+	})
+	if err != nil {
 		return err
 	}
-	if _, err := engine.AttachMouse(); err != nil {
-		return err
-	}
+	defer stopSource()
 
 	// The mapping names the pad and the wheel by their
 	// attach names from the start; naming a device that
@@ -232,6 +253,8 @@ func run() error {
 		case <-reconcile.C:
 			syncWheel()
 			syncPad()
+		case <-deviceChanged:
+			syncWheel()
 		case <-frame.C:
 			engine.Update()
 			fmt.Printf("\r%s", statusLine(engine.Values()))

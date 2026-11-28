@@ -13,15 +13,11 @@
 //
 // Platform files feed a Tracker, either through Attach (a
 // platform source) or by calling the feed methods directly
-// from an engine's event adapter.
-//
-// The one gap in Attach coverage is the wheel on Windows:
-// the sampler there (cursor position and button polling)
-// has no way to observe wheel deltas, so a Windows host
-// that wants wheel input forwards its own wheel events
-// (e.g. WM_MOUSEWHEEL) to Tracker.AddWheel. On the web,
-// Attach feeds the wheel from WheelEvent listeners
-// itself.
+// from an engine's event adapter. On Windows there is no
+// Attach source: the rawinput package's port decodes the
+// host window's Raw Input messages into the tracker —
+// buttons, movement and wheel alike. On the web, Attach
+// feeds everything (wheel included) from DOM listeners.
 package mouse
 
 import (
@@ -122,11 +118,11 @@ func (t *Tracker) AddDelta(dx, dy float64) {
 	t.dy += dy
 }
 
-// AddWheel adds wheel deltas to the accumulator. This
-// is the host's connection point for the wheel on
-// Windows, where Attach cannot observe it (see the
-// package comment); where Attach feeds the wheel
-// itself, hosts normally never call this.
+// AddWheel adds wheel deltas to the accumulator. The
+// platform sources feed it themselves (the rawinput port
+// on Windows, DOM listeners on the web); it is also the
+// connection point for a host that forwards its own
+// wheel events into the tracker.
 func (t *Tracker) AddWheel(wx, wy float64) {
 	t.mu.Lock()
 	defer t.mu.Unlock()

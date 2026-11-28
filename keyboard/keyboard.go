@@ -130,8 +130,9 @@ const (
 // adapter calling Set, and read by the aggregation layer.
 // Safe for concurrent use.
 type Tracker struct {
-	mu   sync.Mutex
-	down [256]bool
+	mu        sync.Mutex
+	down      [256]bool
+	suspended bool
 }
 
 // NewTracker returns an empty tracker (all keys up).
@@ -140,10 +141,12 @@ func NewTracker() *Tracker {
 }
 
 // Down reports whether the key is currently pressed.
+// While the tracker is suspended (see SetSuspended) every
+// key reports released.
 func (t *Tracker) Down(key Key) bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if key > 0xff {
+	if t.suspended || key > 0xff {
 		return false
 	}
 	return t.down[key]
@@ -167,4 +170,30 @@ func (t *Tracker) Reset() {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.down = [256]bool{}
+}
+
+// SetSuspended gates the tracker on the application's
+// window focus. While suspended, Down reports every key as
+// released, no matter what a source feeds in: the Windows
+// source samples the global key state, so without the gate,
+// typing into another window (a chat, an editor) drives the
+// application. Suspending also clears the latched state, so
+// a key held across the focus loss does not stick. Sources
+// keep feeding the tracker either way, so on resume the
+// state again reflects the physical keys.
+func (t *Tracker) SetSuspended(suspended bool) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.suspended = suspended
+	if suspended {
+		t.down = [256]bool{}
+	}
+}
+
+// Suspended reports whether the tracker is gated by
+// SetSuspended.
+func (t *Tracker) Suspended() bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.suspended
 }

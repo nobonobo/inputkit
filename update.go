@@ -110,6 +110,9 @@ func (e *Engine) Update() {
 		default: // hats and other discrete sources
 			f = sv.f
 		}
+		if rb.b.Scale != 0 {
+			f *= rb.b.Scale
+		}
 		if cur, ok := strongest[rb.value]; !ok || abs32(f) >= cur {
 			// Several elements may feed one value: the
 			// strongest input wins (ties go to the

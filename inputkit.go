@@ -144,6 +144,13 @@ func New(def Definition) *Engine {
 // the platform source on it, and registers it as the
 // "keyboard" source, replacing any previous one. The
 // tracker is returned for direct reads.
+//
+// On Windows there is no self-contained source anymore
+// (input arrives as Raw Input window messages), so
+// AttachKeyboard fails there: create the tracker with
+// keyboard.NewTracker, register it with
+// AttachKeyboardTracker, and feed it through the
+// rawinput package.
 func (e *Engine) AttachKeyboard() (*keyboard.Tracker, error) {
 	t := keyboard.NewTracker()
 	detach, err := keyboard.Attach(t)
@@ -172,7 +179,10 @@ func (e *Engine) AttachKeyboardTracker(t *keyboard.Tracker) {
 	e.mu.Unlock()
 }
 
-// AttachMouse is AttachKeyboard for the mouse.
+// AttachMouse is AttachKeyboard for the mouse,
+// including the Windows note: there, register the
+// tracker with AttachMouseTracker and feed it through
+// the rawinput package.
 func (e *Engine) AttachMouse() (*mouse.Tracker, error) {
 	t := mouse.NewTracker()
 	detach, err := mouse.Attach(t)

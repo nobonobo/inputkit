@@ -1,6 +1,12 @@
 // Command keymousesample monitors the keyboard and
 // mouse: it attaches the platform sources to the
 // trackers and shows the live state until Ctrl+C.
+//
+// On Windows the source is a message-only window fed by
+// Raw Input (the rawinput package's helper for windowless
+// hosts): input arrives as window messages, scoped to
+// this application, wheel included. On the web the DOM
+// event sources feed the trackers instead.
 package main
 
 import (
@@ -24,17 +30,12 @@ func main() {
 
 func run() error {
 	keys := keyboard.NewTracker()
-	detachKeys, err := keyboard.Attach(keys)
-	if err != nil {
-		return err
-	}
-	defer detachKeys()
 	mse := mouse.NewTracker()
-	detachMouse, err := mouse.Attach(mse)
+	stop, err := attachSources(keys, mse)
 	if err != nil {
 		return err
 	}
-	defer detachMouse()
+	defer stop()
 	fmt.Println("Monitoring keyboard and mouse. Ctrl+C to quit.")
 
 	ctx, stop := signal.NotifyContext(context.Background(),

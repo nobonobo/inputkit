@@ -47,6 +47,15 @@ type Binding struct {
 	// to swing back to zero after the release. Zero
 	// means instant.
 	Release float32 `json:"release,omitempty"`
+
+	// Scale multiplies the binding's contribution
+	// before values are aggregated. Zero means 1. A
+	// negative scale inverts the source: it flips an
+	// inverted analog axis, and it lets a bool source
+	// feed the negative side of a float value (a left
+	// key ramping 0..-1 into a shared steering value,
+	// where the right key ramps 0..1).
+	Scale float32 `json:"scale,omitempty"`
 }
 
 // Mapping is the full set of bindings. It is plain

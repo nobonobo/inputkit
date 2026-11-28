@@ -2,10 +2,7 @@
 
 package keyboard
 
-import (
-	"testing"
-	"time"
-)
+import "testing"
 
 func TestVKBindings(t *testing.T) {
 	byVK := map[int32]Key{}
@@ -31,15 +28,23 @@ func TestVKBindings(t *testing.T) {
 	}
 }
 
-func TestAttachSmoke(t *testing.T) {
-	tracker := NewTracker()
-	detach, err := Attach(tracker)
-	if err != nil {
-		t.Fatalf("Attach: %v", err)
+func TestKeyForVirtualKey(t *testing.T) {
+	if key, ok := KeyForVirtualKey('R'); !ok || key != KeyR {
+		t.Errorf("VK R: got %v, %v; want KeyR, true", key, ok)
 	}
-	time.Sleep(30 * time.Millisecond)
-	detach()
-	if tracker.Down(KeyA) {
-		t.Fatal("KeyA down after detach (tracker should be cleared)")
+	if _, ok := KeyForVirtualKey(0x3a); ok { // VK_F1 is 0x70; 0x3a is unassigned
+		t.Error("unassigned VK reported a key")
+	}
+	// Generic modifiers fold onto the left-hand keys.
+	if key, ok := KeyForVirtualKey(0x10); !ok || key != KeyLeftShift {
+		t.Errorf("VK_SHIFT: got %v, %v; want KeyLeftShift, true", key, ok)
+	}
+}
+
+func TestAttachFailsOnWindows(t *testing.T) {
+	// Windows has no self-contained source anymore; the
+	// tracker is fed by the rawinput port.
+	if _, err := Attach(NewTracker()); err == nil {
+		t.Fatal("Attach succeeded on Windows; want an error pointing at rawinput")
 	}
 }
