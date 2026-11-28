@@ -73,6 +73,11 @@ type DIYControllerDevice struct {
 	dev *hid.Device
 	dec *hid.Decoder
 
+	// suppressActive, when set, vetoes Active (see
+	// SetSuppressActive). Set it before the device is
+	// used; it is read on every Active call.
+	suppressActive func() bool
+
 	mu      sync.Mutex
 	blocks  [2]uint8 // constant force block per rumble axis; 0 = not created
 	enabled bool     // actuators enabled
@@ -124,12 +129,33 @@ func (d *DIYControllerDevice) Buttons() []bool { return nil }
 // Buttons.
 func (d *DIYControllerDevice) ButtonValues() []float32 { return nil }
 
-// Active reports whether the wheel has produced an
-// input report within the last few seconds; it is the
-// transport device's activity, unchanged (see
-// hid.Device.Active and the devices package for the
-// shared contract).
-func (d *DIYControllerDevice) Active() bool { return d.dev.Active() }
+// Active reports whether the wheel counts as in use:
+// it has produced an input report within the last few
+// seconds (see hid.Device.Active and the devices
+// package for the shared contract), and the veto
+// registered with SetSuppressActive is not reporting.
+// The veto matters because the wheel streams reports
+// constantly while connected, so on its own it reads
+// active the whole time, even while the user is busy
+// on another device.
+func (d *DIYControllerDevice) Active() bool {
+	if d.suppressActive != nil && d.suppressActive() {
+		return false
+	}
+	return d.dev.Active()
+}
+
+// SetSuppressActive registers a function that vetoes
+// Active: while it returns true, Active reports false
+// however fresh the wheel's reports are. Hosts use it
+// to mark the wheel as not in use while another input
+// source (the keyboard, the mouse, a gamepad) carries
+// significant values — what counts as significant is
+// the host's call. Register it before the device is
+// used; passing nil clears the veto.
+func (d *DIYControllerDevice) SetSuppressActive(f func() bool) {
+	d.suppressActive = f
+}
 
 // Reset returns the device to its initial state: it
 // issues the PID device reset (which frees every
@@ -176,6 +202,12 @@ func (d *DIYControllerDevice) setAxisForce(axis int, v float32) error {
 	block := d.blocks[axis]
 	if block != 0 {
 		return d.sendConstantForce(block, mag)
+	}
+	if v == 0 {
+		// No effect on this axis yet and nothing to
+		// play: don't burn one of the firmware's few
+		// effect blocks on silence.
+		return nil
 	}
 	var err error
 	block, err = d.createConstantEffect(axis)

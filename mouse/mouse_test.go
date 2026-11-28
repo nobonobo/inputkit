@@ -63,3 +63,4 @@ func TestTrackerActive(t *testing.T) {
 		t.Fatal("inactive with a button held")
 	}
 }
+
