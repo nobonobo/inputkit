@@ -219,6 +219,7 @@ type fakeDevice struct {
 	buttons []bool
 	values  []float32
 	rumble  [2]float32
+	active  bool
 }
 
 var _ devices.Device = (*fakeDevice)(nil)
@@ -231,6 +232,7 @@ func (d *fakeDevice) SetRumble(a0, a1 float32) error {
 	d.rumble = [2]float32{a0, a1}
 	return nil
 }
+func (d *fakeDevice) Active() bool { return d.active }
 
 func TestAttachDeviceNamingAndLookup(t *testing.T) {
 	e := testEngine()
@@ -543,5 +545,40 @@ func TestBindingScale(t *testing.T) {
 	// of a float value (its ramp swings 0..-1).
 	if got := e.Values().Float("throttle"); got != -1 {
 		t.Errorf("throttle: got %v, want -1", got)
+	}
+}
+
+func TestEngineActive(t *testing.T) {
+	e := testEngine()
+	if e.Active("keyboard") {
+		t.Fatal("keyboard active with no tracker attached")
+	}
+	kb := keyboard.NewTracker()
+	e.AttachKeyboardTracker(kb)
+	if e.Active("keyboard") {
+		t.Fatal("keyboard active before any input")
+	}
+	kb.Set(keyboard.KeyA, true)
+	if !e.Active("keyboard") {
+		t.Fatal("keyboard inactive after a key press")
+	}
+	dev := &fakeDevice{active: true}
+	name, err := e.AttachDevice(dev)
+	if err != nil {
+		t.Fatalf("AttachDevice: %v", err)
+	}
+	if !e.Active(name) {
+		t.Fatal("device inactive while its Active reports true")
+	}
+	dev.active = false
+	if e.Active(name) {
+		t.Fatal("device active while its Active reports false")
+	}
+	if e.Active("no.such") {
+		t.Fatal("unknown source active")
+	}
+	e.DetachDevice(name)
+	if e.Active(name) {
+		t.Fatal("detached device active")
 	}
 }

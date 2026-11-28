@@ -124,6 +124,13 @@ func (d *DIYControllerDevice) Buttons() []bool { return nil }
 // Buttons.
 func (d *DIYControllerDevice) ButtonValues() []float32 { return nil }
 
+// Active reports whether the wheel has produced an
+// input report within the last few seconds; it is the
+// transport device's activity, unchanged (see
+// hid.Device.Active and the devices package for the
+// shared contract).
+func (d *DIYControllerDevice) Active() bool { return d.dev.Active() }
+
 // Reset returns the device to its initial state: it
 // issues the PID device reset (which frees every
 // effect block, including ones created by other

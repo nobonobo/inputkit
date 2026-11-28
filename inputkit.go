@@ -251,6 +251,29 @@ func (e *Engine) AttachDevice(dev devices.Device) (string, error) {
 	return name, nil
 }
 
+// Active reports whether the named source —
+// "keyboard", "mouse", or an attached device's name —
+// has been operated within the last few seconds, as
+// the source itself defines it (see the devices
+// package for the shared contract). Unknown or
+// detached names read false.
+func (e *Engine) Active(name string) bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	switch name {
+	case "keyboard":
+		return e.kb != nil && e.kb.Active()
+	case "mouse":
+		return e.ms != nil && e.ms.Active()
+	}
+	for _, s := range e.devs {
+		if s.name == name {
+			return s.dev.Active()
+		}
+	}
+	return false
+}
+
 // Device returns the attached device with the given
 // attach name, or nil if no device has that name.
 // The app uses it to drive outputs (SetRumble and

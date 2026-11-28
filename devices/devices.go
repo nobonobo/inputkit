@@ -52,4 +52,22 @@ type Device interface {
 	// device's own definition. Devices without
 	// rumble return an error.
 	SetRumble(axis0, axis1 float32) error
+
+	// Active reports whether the user has operated
+	// the device within the last few seconds (the
+	// shared activity window is 5 seconds). What
+	// counts as input is the implementation's own
+	// signal — reports arriving, state changing —
+	// and a control held away from its rest position
+	// counts as continuing operation where the
+	// implementation can observe it. Before any
+	// input, and while the hardware is disconnected,
+	// it reads false.
+	//
+	// Active is the standard activity query across
+	// inputkit: the keyboard and mouse trackers, the
+	// gamepad Pad and hid.Device carry the same
+	// method with the same contract, and the engine
+	// re-exposes it by source name (Engine.Active).
+	Active() bool
 }

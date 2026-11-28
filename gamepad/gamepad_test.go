@@ -68,3 +68,22 @@ func TestPadRumbleAndClose(t *testing.T) {
 		t.Fatalf("rumble after close: got %v", err)
 	}
 }
+
+func TestPadActive(t *testing.T) {
+	p := newPad(0, "test pad")
+	if p.Active() {
+		t.Fatal("active before any refresh")
+	}
+	p.setState(true, nil, nil, nil)
+	if p.Active() {
+		t.Fatal("active after an unchanged refresh")
+	}
+	p.setState(true, []float32{0.5, 0, 0, 0}, nil, nil)
+	if !p.Active() {
+		t.Fatal("inactive after the stick moved")
+	}
+	p.setState(false, nil, nil, nil)
+	if p.Active() {
+		t.Fatal("active after disconnect")
+	}
+}

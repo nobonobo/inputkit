@@ -67,6 +67,8 @@ func (d *padDevice) SetRumble(axis0, axis1 float32) error {
 	return d.pad.SetRumble(axis0, axis1)
 }
 
+func (d *padDevice) Active() bool { return d.pad.Active() }
+
 func main() {
 	if err := run(); err != nil {
 		fmt.Fprintln(os.Stderr, "enginesample:", err)

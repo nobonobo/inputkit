@@ -60,3 +60,22 @@ func TestTrackerSuspended(t *testing.T) {
 		t.Fatal("KeyR stuck after suspend cleared it")
 	}
 }
+
+func TestTrackerActive(t *testing.T) {
+	tr := NewTracker()
+	if tr.Active() {
+		t.Fatal("active before any input")
+	}
+	tr.Set(KeyA, true)
+	if !tr.Active() {
+		t.Fatal("inactive after a key press")
+	}
+	tr.Set(KeyA, false)
+	if !tr.Active() {
+		t.Fatal("inactive right after a key release")
+	}
+	tr.Reset()
+	if tr.Active() {
+		t.Fatal("active after reset")
+	}
+}

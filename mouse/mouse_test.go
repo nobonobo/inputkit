@@ -44,3 +44,22 @@ func TestTrackerStateAndAccumulators(t *testing.T) {
 		t.Fatal("Left still down after Reset")
 	}
 }
+
+func TestTrackerActive(t *testing.T) {
+	tr := NewTracker()
+	if tr.Active() {
+		t.Fatal("active before any input")
+	}
+	tr.AddDelta(3, 0)
+	if !tr.Active() {
+		t.Fatal("inactive after movement")
+	}
+	tr.Reset()
+	if tr.Active() {
+		t.Fatal("active after reset")
+	}
+	tr.SetButton(Left, true)
+	if !tr.Active() {
+		t.Fatal("inactive with a button held")
+	}
+}

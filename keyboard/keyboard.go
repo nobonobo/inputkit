@@ -18,6 +18,9 @@ package keyboard
 import (
 	"errors"
 	"sync"
+	"time"
+
+	"github.com/nobonobo/inputkit/internal/activity"
 )
 
 // ErrUnsupported is returned by Attach on platforms that
@@ -133,6 +136,7 @@ type Tracker struct {
 	mu        sync.Mutex
 	down      [256]bool
 	suspended bool
+	act       activity.Tracker
 }
 
 // NewTracker returns an empty tracker (all keys up).
@@ -153,23 +157,57 @@ func (t *Tracker) Down(key Key) bool {
 }
 
 // Set records a key's pressed state. Platform sources and
-// engine adapters feed the tracker through here.
+// engine adapters feed the tracker through here. A state
+// change — and a press, including an auto-repeat press of
+// an already-down key — counts as input for Active.
 func (t *Tracker) Set(key Key, down bool) {
 	t.mu.Lock()
-	defer t.mu.Unlock()
 	if key > 0xff {
+		t.mu.Unlock()
 		return
 	}
+	changed := t.down[key] != down
 	t.down[key] = down
+	t.mu.Unlock()
+	if changed || down {
+		t.act.Mark()
+	}
+}
+
+// Active reports whether the user has operated the
+// keyboard within the last few seconds (see the activity
+// window in the internal activity package): a key event
+// arrived in the window, or a key is still held down —
+// holding a key counts as continuing operation. Before
+// any input it reads false. This is the standard Active
+// method every inputkit source carries; see the devices
+// package for the shared contract.
+func (t *Tracker) Active() bool {
+	if t.act.Active(time.Now()) {
+		return true
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.suspended {
+		return false
+	}
+	for _, down := range t.down {
+		if down {
+			return true
+		}
+	}
+	return false
 }
 
 // Reset clears every key. Sources call it when their input
 // stream is interrupted (window blur, detach), so keys do
-// not stick down.
+// not stick down. The activity record is cleared too: the
+// stream ending is not user input.
 func (t *Tracker) Reset() {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.down = [256]bool{}
+	t.act.Reset()
 }
 
 // SetSuspended gates the tracker on the application's
@@ -187,6 +225,7 @@ func (t *Tracker) SetSuspended(suspended bool) {
 	t.suspended = suspended
 	if suspended {
 		t.down = [256]bool{}
+		t.act.Reset()
 	}
 }
 

@@ -48,6 +48,8 @@ import (
 	"sort"
 	"sync"
 	"time"
+
+	"github.com/nobonobo/inputkit/internal/activity"
 )
 
 var (
@@ -307,6 +309,7 @@ type Device struct {
 	open         bool
 	connected    bool
 	discHandlers []func()
+	act          activity.Tracker
 }
 
 // VendorID returns the device's USB vendor ID.
@@ -444,6 +447,7 @@ func (d *Device) setConnected(connected bool) {
 	var handlers []func()
 	if was && !connected {
 		handlers = append(handlers, d.discHandlers...)
+		d.act.Reset()
 	}
 	d.mu.Unlock()
 	for _, h := range handlers {
@@ -526,14 +530,29 @@ func diffDevices(prev, curr []*Device) (appeared, gone []*Device) {
 }
 
 // deliverInput is called by backends for each input
-// report, with the report ID already split out.
+// report, with the report ID already split out. Every
+// report counts as input for Active: the device
+// produced it.
 func (d *Device) deliverInput(reportID uint8, data []byte) {
+	d.act.Mark()
 	d.mu.Lock()
 	handler := d.handler
 	d.mu.Unlock()
 	if handler != nil {
 		handler(reportID, data)
 	}
+}
+
+// Active reports whether the device has produced an
+// input report within the last few seconds (see the
+// activity window in the internal activity package).
+// A device that streams reports continuously reads as
+// active while it streams; a disconnected device reads
+// false. This is the standard Active method every
+// inputkit source carries; see the devices package
+// for the shared contract.
+func (d *Device) Active() bool {
+	return d.act.Active(time.Now())
 }
 
 // SendReport sends an output report. data excludes the
