@@ -1,7 +1,8 @@
 // Package inputkit is the root of the input engine: it
-// aggregates the keyboard, mouse, HID devices and
-// gamepads attached to an Engine, resolves the app's
-// mapping, and produces the app's value set.
+// aggregates the keyboard, mouse, and devices (the
+// devices package's Device implementations) attached
+// to an Engine, resolves the app's mapping, and
+// produces the app's value set.
 //
 // The app defines the values it wants (Definition),
 // attaches input sources, and sets a Mapping that
@@ -13,22 +14,25 @@
 //	mouse:delta/x          accumulated movement
 //	mouse:wheel/y          wheel delta (x or y)
 //	mouse:button/0         a mouse button (0..4)
-//	2e8a:000a:axis/48      a HID axis, by usage
-//	2e8a:000a:axis/#0      a HID axis, by layout index
-//	2e8a:000a:button/1     a HID button, by usage
-//	2e8a:000a:hat/57       a HID hat, by usage
-//	gamepad:axis/1         a gamepad axis (0..3)
-//	gamepad:button/6       a gamepad button (0..16)
-//	gamepad:value/6        a gamepad button's analog
-//	                       value
+//	diy.Controller:axis/0  a device axis, by index
+//	diy.Controller:button/1
+//	                       a device button, by index
+//	diy.Controller:value/1 a device button's analog
+//	                       value, by index
 //
-// Device names: "keyboard" and "mouse" are single;
-// HID devices are named by VID:PID ("2e8a:000a") and
-// gamepads by "gamepad". When several attached
-// devices share a name, later ones gain a suffix in
-// attach order ("2e8a:000a#2", "gamepad#2"); the
-// first keeps the bare name, so saved mappings stay
-// valid when a second unit is added.
+// Device names: "keyboard" and "mouse" are single.
+// Attached devices are named after their concrete
+// type ("package.Type", as AttachDevice returns).
+// When several attached devices share a name, later
+// ones gain a suffix in attach order
+// ("diy.Controller#2"); the first keeps the bare
+// name, so saved mappings stay valid when a second
+// unit is added.
+//
+// Output goes through the devices themselves, not
+// the engine: Device(name) hands an attached device
+// back, and the app calls its own methods (SetRumble
+// and device-specific ones) on it.
 //
 // Each frame the app calls Update, which snapshots
 // every source and re-resolves the mapping, then
@@ -61,18 +65,15 @@ package inputkit
 import (
 	"errors"
 	"fmt"
+	"reflect"
+	"strings"
 	"sync"
 	"time"
 
-	"github.com/nobonobo/inputkit/gamepad"
-	"github.com/nobonobo/inputkit/hid"
+	"github.com/nobonobo/inputkit/devices"
 	"github.com/nobonobo/inputkit/keyboard"
 	"github.com/nobonobo/inputkit/mouse"
 )
-
-// ErrUnknownDevice reports a SendOutput (or lookup)
-// naming a device that is not attached.
-var ErrUnknownDevice = errors.New("inputkit: unknown device")
 
 // ValueType is the type of one app value.
 type ValueType int
@@ -118,9 +119,7 @@ type Engine struct {
 	kbDetach func()
 	ms       *mouse.Tracker
 	msDetach func()
-	hids     []*hidSource
-	pads     []*gamepad.Pad
-	padNames []string
+	devs     []*deviceSource
 }
 
 // New creates an Engine for the given definition. The
@@ -201,88 +200,80 @@ func (e *Engine) AttachMouseTracker(t *mouse.Tracker) {
 	e.mu.Unlock()
 }
 
-// hidSource is one attached HID device with its
-// decoder.
-type hidSource struct {
+// deviceSource is one attached device.
+type deviceSource struct {
 	name string
-	dev  *hid.Device
-	dec  *hid.Decoder
+	dev  devices.Device
 }
 
-// AttachHIDDevice registers a HID device: it builds
-// the generic decoder from the device's collections,
-// subscribes it to the device's input reports, and
-// opens the device if it is not open yet. It returns
-// the name the device is addressed by in mappings
-// and SendOutput. Several devices may be attached.
-func (e *Engine) AttachHIDDevice(dev *hid.Device) (string, error) {
+// AttachDevice registers a device implementation
+// (see the devices package) and returns the name the
+// device is addressed by in mappings and Device
+// lookups. The name is derived from the device's
+// concrete type ("package.Type"); when several
+// attached devices share a type, later ones gain a
+// suffix in attach order ("diy.Controller#2"). The
+// device's lifecycle stays with the app: the engine
+// only reads its state during Update. Several
+// devices may be attached.
+func (e *Engine) AttachDevice(dev devices.Device) (string, error) {
 	if dev == nil {
-		return "", errors.New("inputkit: nil HID device")
+		return "", errors.New("inputkit: nil device")
 	}
-	dec := hid.NewDecoder(dev.Collections())
-	dev.OnInputReport(func(reportID uint8, data []byte) {
-		dec.Decode(reportID, data)
-	})
-	if !dev.Opened() {
-		if err := dev.Open(); err != nil {
-			return "", err
-		}
-	}
-	base := fmt.Sprintf("%04x:%04x", dev.VendorID(), dev.ProductID())
+	base := deviceBaseName(dev)
 	e.mu.Lock()
 	name := base
-	n := 1
-	for _, s := range e.hids {
-		if s.name == name {
-			n++
-			name = fmt.Sprintf("%s#%d", base, n)
+	for i := 2; ; i++ {
+		taken := false
+		for _, s := range e.devs {
+			if s.name == name {
+				taken = true
+				break
+			}
 		}
+		if !taken {
+			break
+		}
+		name = fmt.Sprintf("%s#%d", base, i)
 	}
-	e.hids = append(e.hids, &hidSource{name: name, dev: dev, dec: dec})
+	e.devs = append(e.devs, &deviceSource{name: name, dev: dev})
 	e.mu.Unlock()
 	return name, nil
 }
 
-// AttachGamepad registers an opened gamepad pad and
-// returns its mapping name ("gamepad", then
-// "gamepad#2", ...). The pad's lifecycle stays with
-// the app. Several pads may be attached.
-func (e *Engine) AttachGamepad(pad *gamepad.Pad) string {
+// Device returns the attached device with the given
+// attach name, or nil if no device has that name.
+// The app uses it to drive outputs (SetRumble and
+// device-specific methods) on the device it
+// attached.
+func (e *Engine) Device(name string) devices.Device {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	name := "gamepad"
-	if len(e.pads) > 0 {
-		name = fmt.Sprintf("gamepad#%d", len(e.pads)+1)
-	}
-	e.pads = append(e.pads, pad)
-	e.padNames = append(e.padNames, name)
-	return name
-}
-
-// SendOutput sends a raw output report to an attached
-// HID device, addressed by its attach name. Encoding
-// the report is the app's or a device profile's job
-// (see devices/xbox). Gamepad rumble is not sent
-// through here; use the pad's SetRumble.
-func (e *Engine) SendOutput(name string, reportID uint8, data []byte) error {
-	e.mu.Lock()
-	var dev *hid.Device
-	for _, s := range e.hids {
+	for _, s := range e.devs {
 		if s.name == name {
-			dev = s.dev
-			break
+			return s.dev
 		}
 	}
-	e.mu.Unlock()
-	if dev == nil {
-		return ErrUnknownDevice
+	return nil
+}
+
+// deviceBaseName names a device after its concrete
+// type: "package.Type".
+func deviceBaseName(dev devices.Device) string {
+	t := reflect.TypeOf(dev)
+	if t.Kind() == reflect.Pointer {
+		t = t.Elem()
 	}
-	return dev.SendReport(reportID, data)
+	pkg := t.PkgPath()
+	if i := strings.LastIndex(pkg, "/"); i >= 0 {
+		pkg = pkg[i+1:]
+	}
+	return pkg + "." + t.Name()
 }
 
 // Close detaches the platform sources the engine
-// started and closes the HID devices it opened.
-// Gamepads and app-managed trackers are left alone.
+// started. Attached devices and app-managed trackers
+// are left alone: their lifecycles belong to the app.
 func (e *Engine) Close() {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -294,8 +285,4 @@ func (e *Engine) Close() {
 		e.msDetach()
 		e.msDetach = nil
 	}
-	for _, s := range e.hids {
-		_ = s.dev.Close()
-	}
-	e.hids = nil
 }

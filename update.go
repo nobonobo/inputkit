@@ -3,7 +3,6 @@ package inputkit
 import (
 	"math"
 
-	"github.com/nobonobo/inputkit/hid"
 	"github.com/nobonobo/inputkit/keyboard"
 	"github.com/nobonobo/inputkit/mouse"
 )
@@ -77,16 +76,12 @@ func (e *Engine) Update() {
 	if e.ms != nil {
 		ms = snapshotMouse(e.ms)
 	}
-	hidStates := make(map[string]hidStateSnap, len(e.hids))
-	for _, s := range e.hids {
-		hidStates[s.name] = hidStateSnap{dec: s.dec, state: s.dec.State()}
-	}
-	padStates := make(map[string]padSnap, len(e.pads))
-	for i, p := range e.pads {
-		padStates[e.padNames[i]] = padSnap{
-			axes:    p.Axes(),
-			buttons: p.Buttons(),
-			values:  p.ButtonValues(),
+	devStates := make(map[string]deviceSnap, len(e.devs))
+	for _, s := range e.devs {
+		devStates[s.name] = deviceSnap{
+			axes:    s.dev.Axes(),
+			buttons: s.dev.Buttons(),
+			values:  s.dev.ButtonValues(),
 		}
 	}
 
@@ -95,7 +90,7 @@ func (e *Engine) Update() {
 	strongest := make(map[string]float32)
 	for i := range e.mapping {
 		rb := &e.mapping[i]
-		sv := readSource(rb.ref, e.kb, ms, hidStates, padStates)
+		sv := readSource(rb.ref, e.kb, ms, devStates)
 		if rb.typ == Bool {
 			on := sv.b
 			if sv.analog {
@@ -222,14 +217,9 @@ func snapshotMouse(t *mouse.Tracker) *mouseSnap {
 	return s
 }
 
-// hidStateSnap pairs a decoder with its latest state.
-type hidStateSnap struct {
-	dec   *hid.Decoder
-	state hid.State
-}
-
-// padSnap is one gamepad's state for one Update.
-type padSnap struct {
+// deviceSnap is one attached device's state for one
+// Update.
+type deviceSnap struct {
 	axes    []float32
 	buttons []bool
 	values  []float32
@@ -251,7 +241,7 @@ type sourceValue struct {
 // readSource evaluates one source reference against
 // the snapshots. Missing devices and out-of-range
 // selectors read as zero.
-func readSource(ref sourceRef, kb *keyboard.Tracker, ms *mouseSnap, hids map[string]hidStateSnap, pads map[string]padSnap) sourceValue {
+func readSource(ref sourceRef, kb *keyboard.Tracker, ms *mouseSnap, devs map[string]deviceSnap) sourceValue {
 	switch ref.device {
 	case "keyboard":
 		if kb != nil && ref.kind == "key" {
@@ -276,55 +266,14 @@ func readSource(ref sourceRef, kb *keyboard.Tracker, ms *mouseSnap, hids map[str
 			}
 		}
 	default:
-		if snap, ok := hids[ref.device]; ok {
-			return readHID(ref, snap)
-		}
-		if snap, ok := pads[ref.device]; ok {
-			return readPad(ref, snap)
+		if snap, ok := devs[ref.device]; ok {
+			return readDevice(ref, snap)
 		}
 	}
 	return sourceValue{}
 }
 
-func readHID(ref sourceRef, snap hidStateSnap) sourceValue {
-	switch ref.kind {
-	case "axis":
-		if i, ok := hidIndex(ref, snap.dec.AxisRefs()); ok && i < len(snap.state.Axis) {
-			return sourceValue{analog: true, f: snap.state.Axis[i]}
-		}
-	case "button":
-		if i, ok := hidIndex(ref, snap.dec.ButtonRefs()); ok && i < len(snap.state.Buttons) {
-			on := snap.state.Buttons[i]
-			return sourceValue{rampable: true, f: boolFloat(on), b: on}
-		}
-	case "hat":
-		if i, ok := hidIndex(ref, snap.dec.HatRefs()); ok && i < len(snap.state.Hats) {
-			dir := snap.state.Hats[i]
-			return sourceValue{f: float32(dir), b: dir != hid.HatNeutral}
-		}
-	}
-	return sourceValue{}
-}
-
-// hidIndex resolves a HID selector: the "#n" form is
-// a layout index, a plain number is a usage matched
-// against the decoder's refs (first match wins).
-func hidIndex(ref sourceRef, refs []hid.FieldRef) (int, bool) {
-	if ref.byIndex {
-		if ref.num >= 0 && ref.num < len(refs) {
-			return ref.num, true
-		}
-		return 0, false
-	}
-	for i, r := range refs {
-		if int(r.Usage) == ref.num {
-			return i, true
-		}
-	}
-	return 0, false
-}
-
-func readPad(ref sourceRef, snap padSnap) sourceValue {
+func readDevice(ref sourceRef, snap deviceSnap) sourceValue {
 	switch ref.kind {
 	case "axis":
 		if ref.num >= 0 && ref.num < len(snap.axes) {

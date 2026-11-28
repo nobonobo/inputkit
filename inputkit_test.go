@@ -2,12 +2,11 @@ package inputkit
 
 import (
 	"encoding/json"
-	"errors"
 	"strconv"
 	"testing"
 	"time"
 
-	"github.com/nobonobo/inputkit/gamepad"
+	"github.com/nobonobo/inputkit/devices"
 	"github.com/nobonobo/inputkit/keyboard"
 	"github.com/nobonobo/inputkit/mouse"
 )
@@ -213,25 +212,90 @@ func TestParseSource(t *testing.T) {
 	}
 }
 
-func TestSendOutputUnknownDevice(t *testing.T) {
+// fakeDevice is a devices.Device with settable state
+// for engine tests.
+type fakeDevice struct {
+	axes    []float32
+	buttons []bool
+	values  []float32
+	rumble  [2]float32
+}
+
+var _ devices.Device = (*fakeDevice)(nil)
+
+func (d *fakeDevice) Reset() error            { return nil }
+func (d *fakeDevice) Axes() []float32         { return d.axes }
+func (d *fakeDevice) Buttons() []bool         { return d.buttons }
+func (d *fakeDevice) ButtonValues() []float32 { return d.values }
+func (d *fakeDevice) SetRumble(a0, a1 float32) error {
+	d.rumble = [2]float32{a0, a1}
+	return nil
+}
+
+func TestAttachDeviceNamingAndLookup(t *testing.T) {
 	e := testEngine()
-	if err := e.SendOutput("2e8a:000a", 1, []byte{0}); !errors.Is(err, ErrUnknownDevice) {
-		t.Errorf("SendOutput: got %v, want ErrUnknownDevice", err)
+	d1 := &fakeDevice{}
+	d2 := &fakeDevice{}
+	n1, err := e.AttachDevice(d1)
+	if err != nil {
+		t.Fatalf("AttachDevice: %v", err)
+	}
+	if n1 != "inputkit.fakeDevice" {
+		t.Errorf("first device name: got %q, want inputkit.fakeDevice", n1)
+	}
+	n2, err := e.AttachDevice(d2)
+	if err != nil {
+		t.Fatalf("AttachDevice: %v", err)
+	}
+	if n2 != "inputkit.fakeDevice#2" {
+		t.Errorf("second device name: got %q, want inputkit.fakeDevice#2", n2)
+	}
+	if got := e.Device(n1); got != d1 {
+		t.Errorf("Device(%q): got %v, want the first device", n1, got)
+	}
+	if got := e.Device("nope"); got != nil {
+		t.Errorf("Device(nope): got %v, want nil", got)
+	}
+	if _, err := e.AttachDevice(nil); err == nil {
+		t.Error("AttachDevice(nil): want an error")
 	}
 }
 
-func TestAttachGamepadNaming(t *testing.T) {
-	pad, err := gamepad.Open(0)
-	if err != nil {
-		t.Skipf("no gamepad backend/pad available: %v", err)
-	}
-	defer pad.Close()
+func TestDeviceResolution(t *testing.T) {
 	e := testEngine()
-	if name := e.AttachGamepad(pad); name != "gamepad" {
-		t.Errorf("first pad name: got %q", name)
+	d := &fakeDevice{
+		axes:    []float32{0.25, -0.5},
+		buttons: []bool{false, true},
+		values:  []float32{0, 0.75},
 	}
-	if name := e.AttachGamepad(pad); name != "gamepad#2" {
-		t.Errorf("second pad name: got %q", name)
+	name, err := e.AttachDevice(d)
+	if err != nil {
+		t.Fatalf("AttachDevice: %v", err)
+	}
+	if err := e.SetMapping(Mapping{Bindings: []Binding{
+		{Value: "steer", Source: name + ":axis/1"},
+		{Value: "fire", Source: name + ":button/1"},
+		{Value: "throttle", Source: name + ":value/1"},
+	}}); err != nil {
+		t.Fatalf("SetMapping: %v", err)
+	}
+	e.Update()
+	v := e.Values()
+	if got := v.Float("steer"); got != -0.5 {
+		t.Errorf("steer: got %v, want -0.5", got)
+	}
+	if !v.Bool("fire") {
+		t.Error("fire: got false, want true")
+	}
+	if got := v.Float("throttle"); got != 0.75 {
+		t.Errorf("throttle: got %v, want 0.75", got)
+	}
+	// Output flows through the device itself.
+	if err := e.Device(name).SetRumble(0.4, 0.6); err != nil {
+		t.Fatalf("SetRumble: %v", err)
+	}
+	if d.rumble != [2]float32{0.4, 0.6} {
+		t.Errorf("rumble: got %v, want [0.4 0.6]", d.rumble)
 	}
 }
 

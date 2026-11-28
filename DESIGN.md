@@ -157,9 +157,8 @@ Bluetooth 接続時のみ HID デバイスとして見えるが、形式は
   割り当て可能な状態の一覧（AppDefinition：値名と
   型）は `New` の引数で要求し、各種 API
   （`AttachKeyboard`／`AttachMouse`／
-  `AttachHIDDevice`／`AttachGamepad`／`Mapping`／
-  `SetMapping`／
-  `Update`／`Values`／`SendOutput`）は Engine の
+  `AttachDevice`／`Device`／`Mapping`／
+  `SetMapping`／`Update`／`Values`）は Engine の
   メソッドとして生やす。パッケージレベルの
   シングルトンにはしない
 - **割り当て情報（AppMapping）の参照と登録**が
@@ -173,9 +172,8 @@ Bluetooth 接続時のみ HID デバイスとして見えるが、形式は
   アプリ）と同じ分担
 - 実行時にアプリができること：
   - **入力源のアタッチ**（キーボード、マウス、
-    HID デバイス、ゲームパッドを Engine に
-    取り付ける。`AttachHIDDevice` と
-    `AttachGamepad` は複数回呼べて、複数の
+    デバイスを Engine に取り付ける。
+    `AttachDevice` は複数回呼べて、複数の
     デバイスを同時にアタッチできる）
   - **`Update` で値セットを更新し、`Values` で
     取得**（Update が全ソースの最新状態を取り込み、
@@ -206,9 +204,10 @@ HID 接続なら `hid` ＋ `devices/xbox` で扱える）。
     dual-rumble）
 - HID で開けるパッドは `hid` ＋ Decoder／デバイス
   プロファイル側の担当とし、ここには含めない
-- Engine へは `AttachGamepad` でアタッチし、
-  複数回呼べて複数のパッドを同時に扱える
-  （キーボード／マウスが単一なのと対照的）
+- Engine へのアタッチは当初 `AttachGamepad`
+  だったが、決定事項12で `devices.Device` 経由に
+  統一された（パッケージ自体は単体利用のために
+  残る）
 
 ### 9. Engine 実装で決めた細部
 
@@ -252,6 +251,40 @@ HID 接続なら `hid` ＋ `devices/xbox` で扱える）。
   指定は採らない）、読み出しは Values.Axis で
   正 − 負に合成する
 - 反転は未実装（必要になったら Binding に足す）
+
+### 11. devices 配下にデバイス別サポートを置く
+
+- 個別の HID デバイスのサポート実装は `devices/`
+  配下に、デバイス（群）ごとのパッケージとして
+  置く予定
+- 共通インターフェースは `devices.Device`：
+  `Reset() error` / `Axes() []float32` /
+  `Buttons() []bool` / `ButtonValues() []float32` /
+  `SetRumble(axis0, axis1 float32) error`
+- HAT を持つデバイスは、その方向を ButtonUp /
+  ButtonDown / ButtonLeft / ButtonRight の
+  4ボタンに振り分けて `Buttons()` に含める
+  （斜めは2ボタン同時押し、中立は全て離し）
+- 基盤としてインターフェースを先に実装。
+  HAT 振り分けヘルパー（`HatDirections`）は
+  `utils` パッケージに置く。具体的なデバイス
+  実装はこれから
+
+### 12. Engine のデバイス面は devices.Device に一本化
+
+- `AttachHIDDevice`（生の `hid.Device`）と
+  `AttachGamepad` は廃止し、`AttachDevice(dev
+  devices.Device)` に統一する。ゲームパッドも
+  devices 実装として参加する
+- `SendOutput`（生レポート送信）は廃止。出力は
+  デバイス自身のメソッドで行い、Engine からは
+  `Device(name)` で取り出して使う
+- デバイス名は具象型から決める
+  （`パッケージ名.型名`、例 `diy.Controller`。
+  同名は先着が裸、2台目以降に `#2` 〜）
+- デバイスのセレクタは添字のみ（axis / button /
+  value）。HAT はデバイス実装がボタンに振り
+  分けるため、Engine 側に hat 種別は要らない
 
 ## プラットフォーム差異の吸収
 
@@ -339,6 +372,12 @@ API の方針：
 ## 未決事項
 
 - 出力プロファイルの API 形（ランブル等の抽象化の粒度）
+- macOS / Linux への対応は将来課題として保留
+  （2026-11-27）。現行は Windows と WASM
+  （WebHID）の2系統のまま。着手する場合は
+  hid のトランスポートと keyboard / mouse /
+  gamepad の供給源をプラットフォームごとに
+  追加する形になる
 
 ## 実装状況
 
@@ -387,13 +426,26 @@ API の方針：
 - ルートパッケージ（Engine）を実装（決定事項
   7〜9）。`New(Definition)` で生成し、
   AttachKeyboard／AttachMouse（Tracker 直接登録版
-  もあり）、AttachHIDDevice（複数可、名前を返す）、
-  AttachGamepad（複数可、名前を返す）、Mapping／
-  SetMapping（JSON 可）、Update／Values、
-  SendOutput、Close を備える。検証はキーボード／
-  マウスの手動供給による単体テストまでで、HID
-  デバイスと gamepad の実状態での解決は実機が要る
-  ため未検証
+  もあり）、AttachDevice（複数可、名前を返す）、
+  Device（名前引き）、Mapping／SetMapping
+  （JSON 可）、Update／Values、Close を備える。
+  検証はキーボード／マウスの手動供給と fake な
+  devices.Device による単体テストまでで、実機
+  デバイスでの解決は実機が要るため未検証
+- devices 基盤（決定事項11）を追加：
+  `Device` インターフェース。HAT 振り分け
+  ヘルパーは `utils` に配置
+- devices/diysteering を実装（決定事項11の
+  最初のデバイス実装）：DIY Steering
+  Controller（2e8a:000a）を、入力は汎用
+  デコーダ、出力はファームウェア
+  （diy-controller）の HID PID でラップ。
+  SetRumble は軸ごとの定常力エフェクト
+  （Create New Effect で割り当て、無限長、
+  開始前に Magnitude 設定）で実現し、
+  ファームウェア側の定常力の符号反転を
+  吸収。Reset は PID デバイスリセット＋
+  アクチュエータ再有効化
 - 変換と Axis 型（決定事項10）を実装済み
   （デッドゾーン／サチュレーション、float→bool
   のデッドゾーン判定、bool→float のガンマ＋

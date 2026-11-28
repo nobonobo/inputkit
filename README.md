@@ -37,6 +37,15 @@ transport and decode layers.
 - `gamepad` — game controllers via XInput (Windows)
   and the Gamepad API (web): standard-mapping state
   plus two-motor rumble.
+- `devices` — the `Device` interface for per-device
+  support implementations (one subpackage per device
+  or family).
+- `devices/diysteering` — the DIY Steering
+  Controller (2e8a:000a): decoder-backed axes, and
+  rumble as two HID PID constant force effects
+  against the device's TinyGo firmware.
+- `utils` — shared helpers: the hat-to-four-buttons
+  distribution for device implementations.
 - `cmd/hidprobe` — smoke tool: lists granted devices,
   runs the grant flow with `-request`, and with `-open`
   prints a device's collections and input reports.
