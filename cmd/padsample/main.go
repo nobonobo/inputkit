@@ -1,6 +1,8 @@
 // Command padsample monitors one gamepad: it lists
 // the connected pads, lets you pick one, then shows
-// its axes and buttons live until Ctrl+C.
+// its axes and buttons live until Ctrl+C. While it
+// runs, LB drives the strong (left) rumble motor and
+// RB drives the weak (right) one.
 package main
 
 import (
@@ -65,12 +67,26 @@ func run() error {
 	defer stop()
 	ticker := time.NewTicker(50 * time.Millisecond)
 	defer ticker.Stop()
+	var lastStrong, lastWeak float32
 	for {
 		select {
 		case <-ctx.Done():
+			_ = pad.SetRumble(0, 0)
 			fmt.Println()
 			return nil
 		case <-ticker.C:
+			buttons := pad.Buttons()
+			var strong, weak float32
+			if buttons[gamepad.ButtonLB] {
+				strong = 1
+			}
+			if buttons[gamepad.ButtonRB] {
+				weak = 1
+			}
+			if strong != lastStrong || weak != lastWeak {
+				_ = pad.SetRumble(strong, weak)
+				lastStrong, lastWeak = strong, weak
+			}
 			fmt.Printf("\r%s", statusLine(pad))
 		}
 	}

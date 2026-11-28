@@ -32,8 +32,8 @@ transport and decode layers.
   listeners) or by an engine event adapter.
 - `mouse` — event-route mouse aggregation: absolute
   position, consume-on-read relative deltas and wheel,
-  button states (Windows: cursor sampler; the wheel is
-  event-fed there).
+  button states (Windows: cursor sampler; there the
+  host forwards its wheel events to the tracker).
 - `gamepad` — game controllers via XInput (Windows)
   and the Gamepad API (web): standard-mapping state
   plus two-motor rumble.
