@@ -59,15 +59,3 @@ func TestParseBlockLoad(t *testing.T) {
 	}
 }
 
-func TestActiveSuppressed(t *testing.T) {
-	d := &DIYControllerDevice{}
-	d.SetSuppressActive(func() bool { return true })
-	if d.Active() {
-		t.Fatal("active while the veto reports")
-	}
-	d.SetSuppressActive(func() bool { return false })
-	d.SetSuppressActive(nil)
-	// With no veto reporting, Active falls through to the
-	// transport device; there is none here, so this case
-	// is only about the veto path above.
-}

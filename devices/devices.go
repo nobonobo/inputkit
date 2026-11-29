@@ -53,21 +53,25 @@ type Device interface {
 	// rumble return an error.
 	SetRumble(axis0, axis1 float32) error
 
-	// Active reports whether the user has operated
-	// the device within the last few seconds (the
-	// shared activity window is 5 seconds). What
-	// counts as input is the implementation's own
-	// signal — reports arriving, state changing —
-	// and a control held away from its rest position
-	// counts as continuing operation where the
-	// implementation can observe it. Before any
-	// input, and while the hardware is disconnected,
-	// it reads false.
+	// Active reports whether one of the device's
+	// operation values changed within the shared
+	// activity window (10 seconds): a button press or
+	// release, an axis move — for analog values only
+	// moves past 3% count, so rest jitter and a steady
+	// hold do not. A value that merely stays where it
+	// was does not extend the window: a device left
+	// untouched reads false after the window, however
+	// its controls are positioned and however many
+	// reports it streams. Before any input, and while
+	// the hardware is disconnected, it reads false.
 	//
 	// Active is the standard activity query across
 	// inputkit: the keyboard and mouse trackers, the
 	// gamepad Pad and hid.Device carry the same
 	// method with the same contract, and the engine
 	// re-exposes it by source name (Engine.Active).
+	// The engine also gates aggregation on it: only
+	// active sources take part in an Update's value
+	// resolution.
 	Active() bool
 }

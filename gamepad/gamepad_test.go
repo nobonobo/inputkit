@@ -87,3 +87,35 @@ func TestPadActive(t *testing.T) {
 		t.Fatal("active after disconnect")
 	}
 }
+
+func TestPadActiveThreshold(t *testing.T) {
+	p := newPad(0, "test pad")
+	// A move inside the analog threshold (3%) is not
+	// operation.
+	p.setState(true, []float32{0.02, 0, 0, 0}, nil, nil)
+	if p.Active() {
+		t.Fatal("active after a sub-threshold move")
+	}
+	// A move past it is.
+	p.setState(true, []float32{0.06, 0, 0, 0}, nil, nil)
+	if !p.Active() {
+		t.Fatal("inactive after a move past the threshold")
+	}
+}
+
+func TestPadActiveSlowRamp(t *testing.T) {
+	p := newPad(0, "test pad")
+	// A slow move in small per-refresh steps: no single
+	// step crosses the threshold, but the cumulative
+	// move from the last detected state does.
+	for i := 1; i <= 3; i++ {
+		p.setState(true, []float32{float32(i) * 0.01, 0, 0, 0}, nil, nil)
+	}
+	if p.Active() {
+		t.Fatal("active before the ramp crosses the threshold")
+	}
+	p.setState(true, []float32{0.04, 0, 0, 0}, nil, nil)
+	if !p.Active() {
+		t.Fatal("inactive after the ramp crosses the threshold")
+	}
+}

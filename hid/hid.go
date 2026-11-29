@@ -43,8 +43,10 @@
 package hid
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
+	"math"
 	"sort"
 	"sync"
 	"time"
@@ -310,6 +312,20 @@ type Device struct {
 	connected    bool
 	discHandlers []func()
 	act          activity.Tracker
+
+	// Activity change detection: the last decoded
+	// report's values, compared against each new
+	// report (see noteChange). dec is built from the
+	// device's collections on the first report; a
+	// device with nothing decodable falls back to
+	// comparing the raw report bytes.
+	dec       *Decoder
+	decTried  bool
+	prevAxes  []float32
+	prevBtns  []bool
+	prevHats  []uint8
+	prevRaw   []byte
+	prevValid bool
 }
 
 // VendorID returns the device's USB vendor ID.
@@ -448,6 +464,7 @@ func (d *Device) setConnected(connected bool) {
 	if was && !connected {
 		handlers = append(handlers, d.discHandlers...)
 		d.act.Reset()
+		d.prevValid = false
 	}
 	d.mu.Unlock()
 	for _, h := range handlers {
@@ -530,27 +547,92 @@ func diffDevices(prev, curr []*Device) (appeared, gone []*Device) {
 }
 
 // deliverInput is called by backends for each input
-// report, with the report ID already split out. Every
-// report counts as input for Active: the device
-// produced it.
+// report, with the report ID already split out. A
+// report counts as operation for Active only when its
+// values changed (see noteChange): a device streaming
+// identical reports is not being operated.
 func (d *Device) deliverInput(reportID uint8, data []byte) {
-	d.act.Mark()
 	d.mu.Lock()
 	handler := d.handler
+	d.noteChangeLocked(reportID, data)
 	d.mu.Unlock()
 	if handler != nil {
 		handler(reportID, data)
 	}
 }
 
-// Active reports whether the device has produced an
-// input report within the last few seconds (see the
-// activity window in the internal activity package).
-// A device that streams reports continuously reads as
-// active while it streams; a disconnected device reads
-// false. This is the standard Active method every
-// inputkit source carries; see the devices package
-// for the shared contract.
+// noteChangeLocked compares a report against the
+// activity baseline and marks activity when an
+// operation value changed: a button flip, a hat move,
+// or an axis move past the shared analog threshold
+// (see the internal activity package), so rest jitter
+// and a steady hold do not count. The baseline is the
+// state as of the last detected change — NOT the
+// previous report — so a slow move in small per-report
+// steps (a steering wheel turning at 100 reports a
+// second) still crosses the threshold cumulatively
+// instead of never. The comparison uses the decoded
+// values; a device whose layout decodes to nothing
+// falls back to comparing the raw bytes. The first
+// report after a connect only establishes the
+// baseline. Callers hold d.mu.
+func (d *Device) noteChangeLocked(reportID uint8, data []byte) {
+	if !d.decTried {
+		d.decTried = true
+		if dec := NewDecoder(d.Collections()); len(dec.AxisRefs())+len(dec.ButtonRefs())+len(dec.HatRefs()) > 0 {
+			d.dec = dec
+		}
+	}
+	if d.dec == nil {
+		changed := d.prevValid && !bytes.Equal(d.prevRaw, data)
+		d.prevRaw = append(d.prevRaw[:0], data...)
+		d.prevValid = true
+		if changed {
+			d.act.Mark()
+		}
+		return
+	}
+	st := d.dec.Decode(reportID, data)
+	changed := false
+	if d.prevValid {
+		for i, v := range st.Axis {
+			if i < len(d.prevAxes) && math.Abs(float64(v-d.prevAxes[i])) > activity.AnalogEpsilon {
+				changed = true
+			}
+		}
+		for i, v := range st.Buttons {
+			if i < len(d.prevBtns) && v != d.prevBtns[i] {
+				changed = true
+			}
+		}
+		for i, v := range st.Hats {
+			if i < len(d.prevHats) && v != d.prevHats[i] {
+				changed = true
+			}
+		}
+	} else {
+		changed = true // first report: establish the baseline below
+	}
+	if changed {
+		d.prevAxes = append(d.prevAxes[:0], st.Axis...)
+		d.prevBtns = append(d.prevBtns[:0], st.Buttons...)
+		d.prevHats = append(d.prevHats[:0], st.Hats...)
+		if d.prevValid {
+			d.act.Mark()
+		}
+	}
+	d.prevValid = true
+}
+
+// Active reports whether one of the device's
+// operation values changed within the activity window
+// (see the internal activity package): an axis moved
+// past the analog threshold, a button flipped, a hat
+// moved. A device that streams identical reports —
+// however fast — is not active, and neither is a
+// disconnected device. This is the standard Active
+// method every inputkit source carries; see the
+// devices package for the shared contract.
 func (d *Device) Active() bool {
 	return d.act.Active(time.Now())
 }

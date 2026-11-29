@@ -268,6 +268,7 @@ func TestDeviceResolution(t *testing.T) {
 	d := &fakeDevice{
 		axes:    []float32{0.25, -0.5},
 		buttons: []bool{false, true},
+		active:  true,
 		values:  []float32{0, 0.75},
 	}
 	name, err := e.AttachDevice(d)
@@ -303,7 +304,7 @@ func TestDeviceResolution(t *testing.T) {
 
 func TestDetachDevice(t *testing.T) {
 	e := testEngine()
-	d := &fakeDevice{axes: []float32{0.5}}
+	d := &fakeDevice{axes: []float32{0.5}, active: true}
 	name, err := e.AttachDevice(d)
 	if err != nil {
 		t.Fatalf("AttachDevice: %v", err)
@@ -334,7 +335,7 @@ func TestDetachDevice(t *testing.T) {
 
 	// The freed name is reused bare, so the mapping
 	// resolves against the re-attached device.
-	d2 := &fakeDevice{axes: []float32{-0.25}}
+	d2 := &fakeDevice{axes: []float32{-0.25}, active: true}
 	name2, err := e.AttachDevice(d2)
 	if err != nil {
 		t.Fatalf("re-attach: %v", err)
@@ -517,12 +518,12 @@ func TestShapingValidation(t *testing.T) {
 
 func TestBindingScale(t *testing.T) {
 	e := testEngine()
-	d1 := &fakeDevice{axes: []float32{0.25}, buttons: []bool{true}}
+	d1 := &fakeDevice{axes: []float32{0.25}, buttons: []bool{true}, active: true}
 	n1, err := e.AttachDevice(d1)
 	if err != nil {
 		t.Fatalf("AttachDevice: %v", err)
 	}
-	d2 := &fakeDevice{axes: []float32{0.4}}
+	d2 := &fakeDevice{axes: []float32{0.4}, active: true}
 	n2, err := e.AttachDevice(d2)
 	if err != nil {
 		t.Fatalf("AttachDevice: %v", err)
@@ -545,6 +546,45 @@ func TestBindingScale(t *testing.T) {
 	// of a float value (its ramp swings 0..-1).
 	if got := e.Values().Float("throttle"); got != -1 {
 		t.Errorf("throttle: got %v, want -1", got)
+	}
+}
+
+func TestAggregationSkipsInactiveDevices(t *testing.T) {
+	e := testEngine()
+	d := &fakeDevice{axes: []float32{0.5}, buttons: []bool{true}}
+	name, err := e.AttachDevice(d)
+	if err != nil {
+		t.Fatalf("AttachDevice: %v", err)
+	}
+	if err := e.SetMapping(Mapping{Bindings: []Binding{
+		{Value: "steer", Source: name + ":axis/0"},
+		{Value: "fire", Source: name + ":button/0"},
+	}}); err != nil {
+		t.Fatalf("SetMapping: %v", err)
+	}
+	// Inactive: the device contributes nothing, however
+	// its controls are positioned.
+	e.Update()
+	if got := e.Values().Float("steer"); got != 0 {
+		t.Errorf("steer while inactive: got %v, want 0", got)
+	}
+	if e.Values().Bool("fire") {
+		t.Error("fire while inactive: got true, want false")
+	}
+	// Active: the same state resolves normally.
+	d.active = true
+	e.Update()
+	if got := e.Values().Float("steer"); got != 0.5 {
+		t.Errorf("steer while active: got %v, want 0.5", got)
+	}
+	if !e.Values().Bool("fire") {
+		t.Error("fire while active: got false, want true")
+	}
+	// Inactive again: participation ends at once.
+	d.active = false
+	e.Update()
+	if got := e.Values().Float("steer"); got != 0 {
+		t.Errorf("steer after going inactive: got %v, want 0", got)
 	}
 }
 

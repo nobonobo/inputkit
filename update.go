@@ -56,9 +56,14 @@ func (e *Engine) Values() *Values {
 }
 
 // Update snapshots every attached source and
-// re-resolves the mapping into a new value set. The
-// mouse's accumulated delta and wheel are consumed by
-// the snapshot, once per Update, however many bindings
+// re-resolves the mapping into a new value set. Only
+// active sources take part (see the Active contract
+// in the devices package): a source whose operation
+// values have not changed within the activity window
+// contributes nothing, as if it were detached — its
+// bindings read zero for this Update. The mouse's
+// accumulated delta and wheel are consumed by the
+// snapshot, once per Update, however many bindings
 // read them. Bool-to-float ramps advance by the time
 // elapsed since the previous Update.
 func (e *Engine) Update() {
@@ -74,10 +79,23 @@ func (e *Engine) Update() {
 
 	var ms *mouseSnap
 	if e.ms != nil {
+		// The snapshot consumes the accumulators even
+		// when the mouse turns out inactive, so stale
+		// deltas cannot burst in later.
 		ms = snapshotMouse(e.ms)
+		if !e.ms.Active() {
+			ms = nil
+		}
+	}
+	kb := e.kb
+	if kb != nil && !kb.Active() {
+		kb = nil
 	}
 	devStates := make(map[string]deviceSnap, len(e.devs))
 	for _, s := range e.devs {
+		if !s.dev.Active() {
+			continue
+		}
 		devStates[s.name] = deviceSnap{
 			axes:    s.dev.Axes(),
 			buttons: s.dev.Buttons(),
@@ -90,7 +108,7 @@ func (e *Engine) Update() {
 	strongest := make(map[string]float32)
 	for i := range e.mapping {
 		rb := &e.mapping[i]
-		sv := readSource(rb.ref, e.kb, ms, devStates)
+		sv := readSource(rb.ref, kb, ms, devStates)
 		if rb.typ == Bool {
 			on := sv.b
 			if sv.analog {

@@ -85,6 +85,14 @@ type Pad struct {
 	values    []float32
 	act       activity.Tracker
 
+	// The activity baseline: the axis / value state as
+	// of the last detected operation. setState compares
+	// against this — not against the previous refresh —
+	// so a slow drift in small steps still crosses the
+	// threshold cumulatively instead of never.
+	actAxes   []float32
+	actValues []float32
+
 	rumbleFn func(strong, weak float32) error
 	closeFn  func()
 	closed   bool
@@ -92,11 +100,13 @@ type Pad struct {
 
 func newPad(index int, id string) *Pad {
 	return &Pad{
-		index:   index,
-		id:      id,
-		axes:    make([]float32, axisCount),
-		buttons: make([]bool, buttonCount),
-		values:  make([]float32, buttonCount),
+		index:     index,
+		id:        id,
+		axes:      make([]float32, axisCount),
+		buttons:   make([]bool, buttonCount),
+		values:    make([]float32, buttonCount),
+		actAxes:   make([]float32, axisCount),
+		actValues: make([]float32, buttonCount),
 	}
 }
 
@@ -172,27 +182,26 @@ func (p *Pad) Close() {
 }
 
 // activityEpsilon is the smallest axis or value change
-// between refreshes that counts as input for Active;
-// it sits above the rest jitter of a healthy stick.
-// heldDeflection is the deflection past which a stick
-// or trigger that is simply being held counts as
-// continuing operation for Active.
-const (
-	activityEpsilon = 0.02
-	heldDeflection  = 0.25
-)
+// between refreshes that counts as operation for
+// Active (the shared analog threshold in the internal
+// activity package).
+const activityEpsilon = activity.AnalogEpsilon
 
 // setState replaces the pad's state; backends call it
 // on every refresh. Nil slices zero the state. A
 // refresh that changes the state — a button transition
 // or an axis / value move past activityEpsilon —
-// counts as input for Active; a refresh reporting the
-// pad gone clears the activity record.
+// counts as operation for Active; a refresh reporting
+// the pad gone clears the activity record. The analog
+// comparison runs against the activity baseline (the
+// state as of the last detected operation), not the
+// previous refresh, so a slow move in small steps
+// crosses the threshold cumulatively.
 func (p *Pad) setState(connected bool, axes []float32, buttons []bool, values []float32) {
 	p.mu.Lock()
 	changed := false
-	for i := range p.axes {
-		if i < len(axes) && math.Abs(float64(axes[i]-p.axes[i])) > activityEpsilon {
+	for i := range p.actAxes {
+		if i < len(axes) && math.Abs(float64(axes[i]-p.actAxes[i])) > activityEpsilon {
 			changed = true
 		}
 	}
@@ -201,10 +210,14 @@ func (p *Pad) setState(connected bool, axes []float32, buttons []bool, values []
 			changed = true
 		}
 	}
-	for i := range p.values {
-		if i < len(values) && math.Abs(float64(values[i]-p.values[i])) > activityEpsilon {
+	for i := range p.actValues {
+		if i < len(values) && math.Abs(float64(values[i]-p.actValues[i])) > activityEpsilon {
 			changed = true
 		}
+	}
+	if changed {
+		copyFloats(p.actAxes, axes)
+		copyFloats(p.actValues, values)
 	}
 	p.connected = connected
 	copyFloats(p.axes, axes)
@@ -220,41 +233,19 @@ func (p *Pad) setState(connected bool, axes []float32, buttons []bool, values []
 	}
 }
 
-// Active reports whether the user has operated the
-// pad within the last few seconds (see the activity
-// window in the internal activity package): the state
-// changed in the window, or a control is still
-// operated — a button held down, or a stick / trigger
-// deflected past heldDeflection; holding a control
-// counts as continuing operation. A disconnected pad
-// reads false. This is the standard Active method
-// every inputkit source carries; see the devices
-// package for the shared contract.
+// Active reports whether one of the pad's operation
+// values changed within the activity window (see the
+// internal activity package): a button transition, or
+// an axis / value move past the analog threshold. A
+// control merely held where it was — a button kept
+// down, a stick held at one angle — does not extend
+// the window. A disconnected pad reads false (its
+// record is cleared when it goes away). This is the
+// standard Active method every inputkit source
+// carries; see the devices package for the shared
+// contract.
 func (p *Pad) Active() bool {
-	if p.act.Active(time.Now()) {
-		return true
-	}
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if !p.connected {
-		return false
-	}
-	for _, down := range p.buttons {
-		if down {
-			return true
-		}
-	}
-	for _, v := range p.axes {
-		if math.Abs(float64(v)) > heldDeflection {
-			return true
-		}
-	}
-	for _, v := range p.values {
-		if v > heldDeflection {
-			return true
-		}
-	}
-	return false
+	return p.act.Active(time.Now())
 }
 
 func copyFloats(dst, src []float32) {

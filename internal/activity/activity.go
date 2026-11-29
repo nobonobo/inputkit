@@ -1,16 +1,21 @@
 // Package activity is the shared activity tracker
 // behind every inputkit source's Active method. A
-// source marks the tracker whenever the user operates
-// it; the source reads as active while the last mark
-// is younger than Window.
+// source marks the tracker whenever one of its
+// operation values changes; the source reads as
+// active while the last mark is younger than Window.
+// A value that merely stays where it was — a held
+// key, a stick held at one angle, a device streaming
+// identical reports — does not extend the window:
+// activity means change.
 //
 // The method surface is the standard the sources
 // share: sources expose Active() bool with the
 // contract written in the devices package (and
 // mirrored on the trackers, the gamepad Pad and
 // hid.Device). This package only holds the timing
-// logic; what counts as input is each source's own
-// decision.
+// logic; what counts as a change is each source's
+// own decision, against AnalogEpsilon for analog
+// values.
 package activity
 
 import (
@@ -19,8 +24,15 @@ import (
 )
 
 // Window is how long a source stays active after its
-// last input.
-const Window = 5 * time.Second
+// last operation-value change.
+const Window = 10 * time.Second
+
+// AnalogEpsilon is the smallest analog change that
+// counts as operation: an axis or value that moves
+// by at most this much between observations is
+// treated as unchanged, so rest jitter and a steady
+// hold do not read as activity.
+const AnalogEpsilon = 0.03
 
 // Tracker records the time of the last input. The
 // zero value is ready to use. Safe for concurrent

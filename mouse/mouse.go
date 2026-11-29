@@ -148,8 +148,10 @@ func (t *Tracker) AddWheel(wx, wy float64) {
 	}
 }
 
-// SetButton records a button's pressed state. A state
-// change — and a press — counts as input for Active.
+// SetButton records a button's pressed state. Only a
+// state change counts as operation for Active; a
+// button merely staying down does not extend the
+// window.
 func (t *Tracker) SetButton(b Button, down bool) {
 	t.mu.Lock()
 	if b < 0 || b >= buttonCount {
@@ -159,32 +161,21 @@ func (t *Tracker) SetButton(b Button, down bool) {
 	changed := t.buttons[b] != down
 	t.buttons[b] = down
 	t.mu.Unlock()
-	if changed || down {
+	if changed {
 		t.act.Mark()
 	}
 }
 
-// Active reports whether the user has operated the
-// mouse within the last few seconds (see the activity
-// window in the internal activity package): movement,
-// wheel or a button event arrived in the window, or a
-// button is still held down — holding a button counts
-// as continuing operation. Before any input it reads
-// false. This is the standard Active method every
-// inputkit source carries; see the devices package
-// for the shared contract.
+// Active reports whether the mouse's operation values
+// changed within the activity window (see the
+// internal activity package): it moved, its wheel
+// turned, or a button changed state. A button merely
+// held down does not extend the window. Before any
+// input it reads false. This is the standard Active
+// method every inputkit source carries; see the
+// devices package for the shared contract.
 func (t *Tracker) Active() bool {
-	if t.act.Active(time.Now()) {
-		return true
-	}
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	for _, down := range t.buttons {
-		if down {
-			return true
-		}
-	}
-	return false
+	return t.act.Active(time.Now())
 }
 
 // Reset clears the position, accumulators and buttons.

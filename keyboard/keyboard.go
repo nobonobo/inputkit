@@ -157,9 +157,11 @@ func (t *Tracker) Down(key Key) bool {
 }
 
 // Set records a key's pressed state. Platform sources and
-// engine adapters feed the tracker through here. A state
-// change — and a press, including an auto-repeat press of
-// an already-down key — counts as input for Active.
+// engine adapters feed the tracker through here. Only a
+// state change counts as operation for Active: an
+// auto-repeat press of an already-down key changes
+// nothing and does not extend the window, and neither
+// does a key simply staying down.
 func (t *Tracker) Set(key Key, down bool) {
 	t.mu.Lock()
 	if key > 0xff {
@@ -169,34 +171,20 @@ func (t *Tracker) Set(key Key, down bool) {
 	changed := t.down[key] != down
 	t.down[key] = down
 	t.mu.Unlock()
-	if changed || down {
+	if changed {
 		t.act.Mark()
 	}
 }
 
-// Active reports whether the user has operated the
-// keyboard within the last few seconds (see the activity
-// window in the internal activity package): a key event
-// arrived in the window, or a key is still held down —
-// holding a key counts as continuing operation. Before
-// any input it reads false. This is the standard Active
-// method every inputkit source carries; see the devices
-// package for the shared contract.
+// Active reports whether a key changed state within
+// the activity window (see the internal activity
+// package). A key merely held down does not extend
+// the window. Before any input it reads false. This
+// is the standard Active method every inputkit source
+// carries; see the devices package for the shared
+// contract.
 func (t *Tracker) Active() bool {
-	if t.act.Active(time.Now()) {
-		return true
-	}
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	if t.suspended {
-		return false
-	}
-	for _, down := range t.down {
-		if down {
-			return true
-		}
-	}
-	return false
+	return t.act.Active(time.Now())
 }
 
 // Reset clears every key. Sources call it when their input

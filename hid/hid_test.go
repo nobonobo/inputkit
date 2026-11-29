@@ -92,3 +92,33 @@ func TestDeviceRegister(t *testing.T) {
 	}
 	unregisterIdentity(d.identity)
 }
+
+func TestDeviceActiveChangeDetection(t *testing.T) {
+	d := &Device{decTried: true, dec: NewDecoder(testCollections())}
+	report := func(x int16) []byte {
+		data := make([]byte, 8)
+		putBits(data, 0, 16, uint32(uint16(x)))
+		return data
+	}
+	// The first report only establishes the baseline.
+	d.deliverInput(1, report(0))
+	if d.Active() {
+		t.Fatal("active after the baseline report")
+	}
+	// Identical reports are not operation.
+	d.deliverInput(1, report(0))
+	if d.Active() {
+		t.Fatal("active after an identical report")
+	}
+	// A slow ramp in small per-report steps (600 counts
+	// is under 2% of the axis): no single step crosses
+	// the 3% threshold, the cumulative move does.
+	d.deliverInput(1, report(600))
+	if d.Active() {
+		t.Fatal("active before the ramp crosses the threshold")
+	}
+	d.deliverInput(1, report(1200))
+	if !d.Active() {
+		t.Fatal("inactive after the ramp crosses the threshold")
+	}
+}
