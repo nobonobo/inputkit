@@ -13,11 +13,10 @@ func findGamepad(index int) js.Value {
 	if !nav.Truthy() {
 		return js.Null()
 	}
-	get := nav.Get("getGamepads")
-	if !get.Truthy() {
+	if !nav.Get("getGamepads").Truthy() {
 		return js.Null()
 	}
-	list := get.Invoke()
+	list := nav.Call("getGamepads")
 	for i := 0; i < list.Length(); i++ {
 		gp := list.Index(i)
 		if gp.Truthy() && gp.Get("index").Int() == index {
@@ -35,7 +34,7 @@ func List() ([]Info, error) {
 	if !nav.Truthy() || !nav.Get("getGamepads").Truthy() {
 		return nil, nil
 	}
-	list := nav.Get("getGamepads").Invoke()
+	list := nav.Call("getGamepads")
 	var infos []Info
 	for i := 0; i < list.Length(); i++ {
 		gp := list.Index(i)
