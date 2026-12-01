@@ -52,7 +52,7 @@ func List() ([]Info, error) {
 	var st xinputState
 	for i := 0; i < maxPads; i++ {
 		if getXInputState(i, &st) {
-			infos = append(infos, Info{Index: i, ID: fmt.Sprintf("XInput controller %d", i+1)})
+			infos = append(infos, Info{Index: i, ID: fmt.Sprintf("XInput controller %d", i+1), Mapping: MappingStandard})
 		}
 	}
 	return infos, nil

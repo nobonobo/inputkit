@@ -40,8 +40,9 @@ func List() ([]Info, error) {
 		gp := list.Index(i)
 		if gp.Truthy() {
 			infos = append(infos, Info{
-				Index: gp.Get("index").Int(),
-				ID:    gp.Get("id").String(),
+				Index:   gp.Get("index").Int(),
+				ID:      gp.Get("id").String(),
+				Mapping: gp.Get("mapping").String(),
 			})
 		}
 	}

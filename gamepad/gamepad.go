@@ -65,10 +65,20 @@ const (
 	axisCount   = 4
 )
 
+// MappingStandard is the Gamepad API mapping whose
+// axes and buttons follow the standard layout this
+// package's state is expressed in.
+const MappingStandard = "standard"
+
 // Info describes one pad found by List.
 type Info struct {
 	Index int
 	ID    string
+	// Mapping is the pad's Gamepad API mapping
+	// (MappingStandard, or "" when the browser does
+	// not apply the standard layout). Native backends
+	// always report MappingStandard.
+	Mapping string
 }
 
 // Pad is one opened gamepad. Its state is refreshed in
